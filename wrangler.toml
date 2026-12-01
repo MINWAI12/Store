@@ -1,0 +1,10 @@
+name = "thazin-mart-pos"
+compatibility_date = "2026-06-01"
+pages_build_output_dir = "dist"
+
+# Cloudflare Pages KV binding for multi-user POS persistence on Edge:
+# Create a KV namespace in Cloudflare Dashboard -> Workers & Pages -> KV,
+# then uncomment and replace the id below or bind POS_KV in Pages Settings.
+# [[kv_namespaces]]
+# binding = "POS_KV"
+# id = "YOUR_CLOUDFLARE_KV_NAMESPACE_ID"

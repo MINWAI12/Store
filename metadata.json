@@ -1,0 +1,6 @@
+{
+  "name": "Thazin Mart POS — ကုန်စုံဆိုင် စီမံခန့်ခွဲမှုစနစ်",
+  "description": "ကုန်စုံဆိုင်အတွက် ဈေးနှုန်းတွက်ချက်ခြင်း၊ ကုန်ပစ္စည်းလက်ကျန်နှင့် စာရင်းအင်းအမြတ်အစွန်း စီမံခန့်ခွဲမှု POS စနစ်",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
