@@ -67,8 +67,8 @@ const NAV_ITEMS: {
   },
   {
     id: 'licenses',
-    label: 'လိုင်စင် Key စနစ်',
-    mobileLabel: 'လိုင်စင်',
+    label: 'Admin Key Dashboard',
+    mobileLabel: 'Key Gen',
     icon: KeyRound,
     roles: ['admin'],
   },

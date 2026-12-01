@@ -53,6 +53,7 @@ export interface ShopLicenseState {
   maxUsers: number;
   status: 'trial' | 'active' | 'expired' | 'revoked';
   daysRemaining: number;
+  trial15Claimed?: boolean;
 }
 
 export interface VendorStatus {

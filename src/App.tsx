@@ -35,7 +35,7 @@ const TAB_TITLES: Record<NavTab, string> = {
   sales: 'အရောင်းမှတ်တမ်းနှင့် အကြွေးစာရင်း',
   accounting: 'စာရင်းအင်းနှင့် အရှုံးအမြတ်',
   users: 'အသုံးပြုသူများနှင့် လုံခြုံရေး',
-  licenses: 'လစဉ်လိုင်စင် Key စနစ်',
+  licenses: 'Admin Key Generator Dashboard (TRIAL15DAY & Licenses)',
   settings: 'ဆက်တင်နှင့် GitHub / Cloudflare',
 };
 

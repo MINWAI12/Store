@@ -55,6 +55,7 @@ interface PosStore {
   settings: ShopSettings;
   licenses: LicenseRecord[];
   shopLicense: StoredShopLicense;
+  trial15Claimed?: boolean;
   vendorMasterHash?: string;
 }
 
@@ -83,10 +84,10 @@ function addCalendarMonths(baseDate: Date, months: number): Date {
 
 function createDefaultTrialLicense(): StoredShopLicense {
   const now = new Date();
-  const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const expires = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000);
   return {
-    licenseKey: 'TRIAL-7DAYS',
-    planLabel: '၇ ရက် အစမ်းသုံး (Trial)',
+    licenseKey: 'TRIAL15DAY',
+    planLabel: '၁၅ ရက် အစမ်းသုံး (TRIAL15DAY)',
     customerName: 'Trial Shop',
     activatedAt: now.toISOString(),
     expiresAt: expires.toISOString(),
@@ -118,6 +119,7 @@ function ensureStoreFile(): PosStore {
       settings: INITIAL_SETTINGS,
       licenses: [],
       shopLicense: createDefaultTrialLicense(),
+      trial15Claimed: true,
     };
     fs.writeFileSync(STORE_FILE, JSON.stringify(initial, null, 2), 'utf8');
     return initial;
@@ -162,6 +164,7 @@ function computeShopLicenseState(store: PosStore): ShopLicenseState {
       ...sl,
       status: 'revoked',
       daysRemaining: 0,
+      trial15Claimed: Boolean(store.trial15Claimed),
     };
   }
 
@@ -173,6 +176,7 @@ function computeShopLicenseState(store: PosStore): ShopLicenseState {
       expiresAt: effectiveExpiresAt,
       status: 'expired',
       daysRemaining: 0,
+      trial15Claimed: Boolean(store.trial15Claimed),
     };
   }
 
@@ -182,6 +186,7 @@ function computeShopLicenseState(store: PosStore): ShopLicenseState {
     expiresAt: effectiveExpiresAt,
     status: sl.status === 'trial' ? 'trial' : 'active',
     daysRemaining,
+    trial15Claimed: Boolean(store.trial15Claimed),
   };
 }
 
@@ -341,7 +346,12 @@ function requireActiveLicense(_req: AuthedRequest, res: Response, next: NextFunc
   next();
 }
 
-function requireVendor(req: Request, res: Response, next: NextFunction): void {
+function requireVendor(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const hasEnvVendorKey = Boolean(process.env.VENDOR_MASTER_KEY?.trim());
+  if (!hasEnvVendorKey && req.authUser?.role === 'admin') {
+    next();
+    return;
+  }
   const vendorToken = String(req.headers['x-vendor-token'] || '').trim();
   if (!vendorToken) {
     res.status(401).json({ error: 'Vendor Master စကားဝှက်ဖြင့် ဝင်ရောက်ရန် လိုအပ်ပါသည်။' });
@@ -517,6 +527,32 @@ async function startServer() {
     }
 
     const store = readStore();
+
+    // Official 15-Day Trial Key: TRIAL15DAY
+    if (rawKey === 'TRIAL15DAY') {
+      if (store.trial15Claimed) {
+        res.status(400).json({
+          error: 'TRIAL15DAY (၁၅ ရက် အစမ်းသုံး) ကို ဤဆိုင်တွင် အသုံးပြုပြီးဖြစ်ပါသည်။',
+        });
+        return;
+      }
+      const now = new Date();
+      const expires = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000);
+      store.shopLicense = {
+        licenseKey: 'TRIAL15DAY',
+        planLabel: '၁၅ ရက် အစမ်းသုံး (TRIAL15DAY)',
+        customerName: 'Trial Shop',
+        activatedAt: now.toISOString(),
+        expiresAt: expires.toISOString(),
+        maxUsers: MAX_USERS,
+        status: 'trial',
+      };
+      store.trial15Claimed = true;
+      writeStore(store);
+      res.json({ license: computeShopLicenseState(store) });
+      return;
+    }
+
     const record = store.licenses.find((l) => l.licenseKey.toUpperCase() === rawKey);
     if (!record) {
       res.status(404).json({ error: 'ဤလိုင်စင် Key ကို စနစ်ထဲတွင် မတွေ့ရှိပါ။' });
@@ -525,7 +561,7 @@ async function startServer() {
 
     const effective = computeEffectiveLicenseRecord(record);
     if (effective.status === 'revoked') {
-      res.status(403).json({ error: 'ဤလိုင်စင် Key ကို Vendor မှ ပိတ်သိမ်းထားပါသည်။' });
+      res.status(403).json({ error: 'ဤလိုင်စင် Key ကို Admin မှ ပိတ်သိမ်းထားပါသည်။' });
       return;
     }
     if (effective.status === 'expired') {
@@ -537,7 +573,6 @@ async function startServer() {
     const currentState = computeShopLicenseState(store);
 
     if (record.status === 'unused') {
-      // If shop already has an active unexpired paid license (not trial), stack months cleanly!
       const baseDate =
         currentState.status === 'active' && new Date(currentState.expiresAt) > now
           ? new Date(currentState.expiresAt)
@@ -562,12 +597,11 @@ async function startServer() {
     res.json({ license: computeShopLicenseState(store) });
   });
 
-  // --- Vendor SaaS License Management Portal ---
+  // --- Admin Key Generator & License Management Dashboard ---
   app.get('/api/vendor/status', requireAuth, requireRoles('admin'), (_req, res) => {
-    const store = readStore();
     const hasEnvVendorKey = Boolean(process.env.VENDOR_MASTER_KEY?.trim());
     res.json({
-      needsVendorSetup: !store.vendorMasterHash && !hasEnvVendorKey,
+      needsVendorSetup: false,
       hasEnvVendorKey,
     });
   });

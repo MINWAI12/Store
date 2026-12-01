@@ -50,6 +50,7 @@ interface PosStore {
   settings: ShopSettings;
   licenses: LicenseRecord[];
   shopLicense: StoredShopLicense;
+  trial15Claimed?: boolean;
   vendorMasterHash?: string;
 }
 
@@ -81,10 +82,10 @@ function addCalendarMonths(baseDate: Date, months: number): Date {
 
 function createDefaultTrialLicense(): StoredShopLicense {
   const now = new Date();
-  const expires = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const expires = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000);
   return {
-    licenseKey: 'TRIAL-7DAYS',
-    planLabel: '၇ ရက် အစမ်းသုံး (Trial)',
+    licenseKey: 'TRIAL15DAY',
+    planLabel: '၁၅ ရက် အစမ်းသုံး (TRIAL15DAY)',
     customerName: 'Trial Shop',
     activatedAt: now.toISOString(),
     expiresAt: expires.toISOString(),
@@ -125,6 +126,7 @@ function defaultStore(): PosStore {
     settings: INITIAL_SETTINGS,
     licenses: [],
     shopLicense: createDefaultTrialLicense(),
+    trial15Claimed: true,
   };
 }
 
@@ -160,13 +162,19 @@ function computeShopLicenseState(store: PosStore): ShopLicenseState {
   const linkedRecord = store.licenses.find((l) => l.licenseKey === sl.licenseKey);
 
   if (sl.status === 'revoked' || linkedRecord?.status === 'revoked') {
-    return { ...sl, status: 'revoked', daysRemaining: 0 };
+    return { ...sl, status: 'revoked', daysRemaining: 0, trial15Claimed: Boolean(store.trial15Claimed) };
   }
 
   const effectiveExpiresAt = linkedRecord?.expiresAt || sl.expiresAt;
   const diffMs = new Date(effectiveExpiresAt).getTime() - Date.now();
   if (diffMs <= 0) {
-    return { ...sl, expiresAt: effectiveExpiresAt, status: 'expired', daysRemaining: 0 };
+    return {
+      ...sl,
+      expiresAt: effectiveExpiresAt,
+      status: 'expired',
+      daysRemaining: 0,
+      trial15Claimed: Boolean(store.trial15Claimed),
+    };
   }
 
   const daysRemaining = Math.max(1, Math.ceil(diffMs / (24 * 60 * 60 * 1000)));
@@ -175,6 +183,7 @@ function computeShopLicenseState(store: PosStore): ShopLicenseState {
     expiresAt: effectiveExpiresAt,
     status: sl.status === 'trial' ? 'trial' : 'active',
     daysRemaining,
+    trial15Claimed: Boolean(store.trial15Claimed),
   };
 }
 
@@ -503,11 +512,34 @@ export async function onRequest(context: {
     const rawKey = String(body.licenseKey || '').trim().toUpperCase();
     if (!rawKey) return json({ error: 'လိုင်စင် Key ထည့်သွင်းပါ။' }, 400);
 
+    if (rawKey === 'TRIAL15DAY') {
+      if (store.trial15Claimed) {
+        return json(
+          { error: 'TRIAL15DAY (၁၅ ရက် အစမ်းသုံး) ကို ဤဆိုင်တွင် အသုံးပြုပြီးဖြစ်ပါသည်။' },
+          400
+        );
+      }
+      const now = new Date();
+      const expires = new Date(now.getTime() + 15 * 24 * 60 * 60 * 1000);
+      store.shopLicense = {
+        licenseKey: 'TRIAL15DAY',
+        planLabel: '၁၅ ရက် အစမ်းသုံး (TRIAL15DAY)',
+        customerName: 'Trial Shop',
+        activatedAt: now.toISOString(),
+        expiresAt: expires.toISOString(),
+        maxUsers: MAX_USERS,
+        status: 'trial',
+      };
+      store.trial15Claimed = true;
+      await writeStore(env, store);
+      return json({ license: computeShopLicenseState(store) });
+    }
+
     const record = store.licenses.find((l) => l.licenseKey.toUpperCase() === rawKey);
     if (!record) return json({ error: 'ဤလိုင်စင် Key ကို စနစ်ထဲတွင် မတွေ့ရှိပါ။' }, 404);
     const effective = computeEffectiveLicenseRecord(record);
     if (effective.status === 'revoked') {
-      return json({ error: 'ဤလိုင်စင် Key ကို Vendor မှ ပိတ်သိမ်းထားပါသည်။' }, 403);
+      return json({ error: 'ဤလိုင်စင် Key ကို Admin မှ ပိတ်သိမ်းထားပါသည်။' }, 403);
     }
     if (effective.status === 'expired') {
       return json({ error: 'ဤလိုင်စင် Key သည် သက်တမ်းကုန်ဆုံးပြီး ဖြစ်ပါသည်။' }, 400);
@@ -539,14 +571,14 @@ export async function onRequest(context: {
     return json({ license: computeShopLicenseState(store) });
   }
 
-  // Vendor Portal Endpoints
+  // Admin Key Generator & License Management Dashboard
   if (path.startsWith('/vendor')) {
     if (authUser.role !== 'admin') return json({ error: 'ခွင့်ပြုချက်မရှိပါ။' }, 403);
     const hasEnvVendorKey = Boolean(env.VENDOR_MASTER_KEY?.trim());
 
     if (method === 'GET' && path === '/vendor/status') {
       return json({
-        needsVendorSetup: !store.vendorMasterHash && !hasEnvVendorKey,
+        needsVendorSetup: false,
         hasEnvVendorKey,
       });
     }
@@ -606,10 +638,12 @@ export async function onRequest(context: {
       return json({ vendorToken });
     }
 
-    const vendorToken = (request.headers.get('X-Vendor-Token') || '').trim();
-    const vendorPayload = vendorToken ? await verifyToken(vendorToken, env) : null;
-    if (!vendorPayload || vendorPayload.scope !== 'vendor') {
-      return json({ error: 'Vendor Master စကားဝှက်ဖြင့် ဝင်ရောက်ရန် လိုအပ်ပါသည်။' }, 401);
+    if (hasEnvVendorKey) {
+      const vendorToken = (request.headers.get('X-Vendor-Token') || '').trim();
+      const vendorPayload = vendorToken ? await verifyToken(vendorToken, env) : null;
+      if (!vendorPayload || vendorPayload.scope !== 'vendor') {
+        return json({ error: 'Vendor Master စကားဝှက်ဖြင့် ဝင်ရောက်ရန် လိုအပ်ပါသည်။' }, 401);
+      }
     }
 
     if (method === 'GET' && path === '/vendor/licenses') {
